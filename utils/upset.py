@@ -1,8 +1,57 @@
 """UpSet plots for binary feature tables."""
 
+import math
+from numbers import Real
+
 import matplotlib.pyplot as plt
 import pandas as pd
 from matplotlib.ticker import MaxNLocator
+
+_DEFAULT_CELL_SIZE = 20
+
+
+def _size_plot(fig, matrix, bars, sets, rows, columns, orientation, element_size):
+    """Size the figure by matrix cells, then match marks to their actual size."""
+    for _ in range(4):
+        fig.canvas.draw()
+        if element_size is not None:
+            bounds = matrix.get_window_extent()
+            dx = columns * element_size / 72 - bounds.width / fig.dpi
+            dy = rows * element_size / 72 - bounds.height / fig.dpi
+            if max(abs(dx), abs(dy)) > .01:
+                position = matrix.get_position()
+                fig.set_size_inches(max(5, fig.get_figwidth() + dx / position.width),
+                                    max(4, fig.get_figheight() + dy / position.height))
+                fig.canvas.draw()
+
+        bounds = matrix.get_window_extent()
+        cell_x = 72 * bounds.width / fig.dpi / columns
+        cell_y = 72 * bounds.height / fig.dpi / rows
+        cell = min(cell_x, cell_y)
+        label_size, count_size = max(9, cell * .5), max(9, cell * .45)
+        for ax in (bars, matrix, sets):
+            for label in (*ax.get_xticklabels(), *ax.get_yticklabels(),
+                          ax.xaxis.label, ax.yaxis.label):
+                label.set_fontsize(label_size)
+            for label in ax.texts:
+                label.set_fontsize(count_size)
+        dot_size = min(cell * .65, max(_DEFAULT_CELL_SIZE, cell) * .43)
+        line_width = min(cell * .12, max(_DEFAULT_CELL_SIZE, cell) * .075)
+        for dots in matrix.collections:
+            dots.set_sizes([dot_size ** 2])
+        for line in matrix.lines:
+            line.set_linewidth(line_width)
+
+        bar_x = .7 * min(1, cell / cell_x)
+        bar_y = .7 * min(1, cell / cell_y)
+        for rect in (sets.patches if orientation == "vertical" else bars.patches):
+            center = rect.get_x() + rect.get_width() / 2
+            rect.set_width(bar_x)
+            rect.set_x(center - bar_x / 2)
+        for rect in (bars.patches if orientation == "vertical" else sets.patches):
+            center = rect.get_y() + rect.get_height() / 2
+            rect.set_height(bar_y)
+            rect.set_y(center - bar_y / 2)
 
 
 def generate_counts(data, include_empty=False):
@@ -23,14 +72,22 @@ def generate_counts(data, include_empty=False):
 
 
 def upset_plot(data, orientation="horizontal", sort_by="count", top=None,
-               include_empty=False, figsize=None):
-    """Plot exact intersections; return (figure, (intersections, matrix, sets))."""
+               include_empty=False, figsize=None, element_size=None):
+    """Plot intersections; size by matrix cells or fit a requested figure size."""
     if orientation not in {"vertical", "horizontal"}:
         raise ValueError("orientation must be 'vertical' or 'horizontal'")
     if sort_by not in {"count", "degree"}:
         raise ValueError("sort_by must be 'count' or 'degree'")
     if top is not None and (not isinstance(top, int) or isinstance(top, bool) or top < 1):
         raise ValueError("top must be a positive integer")
+    if figsize is not None and element_size is not None:
+        raise ValueError("choose either figsize or element_size")
+    if element_size is not None and (isinstance(element_size, bool)
+                                    or not isinstance(element_size, Real)
+                                    or not math.isfinite(element_size) or element_size <= 0):
+        raise ValueError("element_size must be a positive number of points")
+    if figsize is None:
+        element_size = _DEFAULT_CELL_SIZE if element_size is None else element_size
 
     if isinstance(data, pd.DataFrame):
         counts = generate_counts(data, include_empty=include_empty)
@@ -62,18 +119,21 @@ def upset_plot(data, orientation="horizontal", sort_by="count", top=None,
                   for j in range(n)]
     values = [count for _, count in combinations]
     ink, stripe = "#3d3d3d", "#f4f4f4"
+    cell = element_size / 72 if element_size is not None else None
 
     if orientation == "vertical":
-        fig = plt.figure(figsize=figsize or (max(8, .6 * n + 5), max(5, .5 * m + 2)),
+        size = figsize if figsize is not None else (
+            max(5, (n + 17.5) * cell + 1), max(4, (m + 3.5) * cell + 1))
+        fig = plt.figure(figsize=size,
                          layout="constrained")
-        grid = fig.add_gridspec(2, 2, width_ratios=[max(.8, .2 * n), 3.5],
-                                height_ratios=[1.4, max(2.5, .4 * m)])
+        grid = fig.add_gridspec(2, 2, width_ratios=[n, 17.5],
+                                height_ratios=[3.5, m])
         sets = fig.add_subplot(grid[0, 0])
         matrix = fig.add_subplot(grid[1, 0], sharex=sets)
         bars = fig.add_subplot(grid[1, 1], sharey=matrix)
         rects = sets.bar(range(n), set_counts, color=ink, width=.7)
         sets.bar_label(rects, padding=3, fontsize=9, rotation=270)
-        sets.set(ylabel="Set Size", xlim=(-.5, n - .5),
+        sets.set(xlim=(-.5, n - .5),
                  ylim=(0, max(set_counts or [0]) * 1.18 or 1))
         sets.yaxis.set_major_locator(MaxNLocator(nbins=4, integer=True))
         sets.tick_params(axis="x", bottom=False, labelbottom=False)
@@ -93,17 +153,20 @@ def upset_plot(data, orientation="horizontal", sort_by="count", top=None,
         for j in range(0, n, 2):
             matrix.axvspan(j - .5, j + .5, color=stripe, zorder=0)
     else:
-        fig = plt.figure(figsize=figsize or (max(8, .55 * m + 4), max(5, .48 * n + 3)),
+        size = figsize if figsize is not None else (
+            max(5, (m + 5.3) * cell + max(1.2, .08 * max(map(len, names)))),
+            max(4, (n + max(16, 3 * n)) * cell + .8))
+        fig = plt.figure(figsize=size,
                          layout="constrained")
         grid = fig.add_gridspec(2, 2,
-                                width_ratios=[1.6, max(3, .3 * m)],
+                                width_ratios=[5.3, max(10, m)],
                                 wspace=.02,
-                                height_ratios=[3, max(.75, .12 * n)])
+                                height_ratios=[max(16, 3 * n), n])
         bars = fig.add_subplot(grid[0, 1])
         matrix = fig.add_subplot(grid[1, 1], sharex=bars)
         sets = fig.add_subplot(grid[1, 0], sharey=matrix)
         rects = bars.bar(range(m), values, color=ink, width=.7)
-        bars.bar_label(rects, padding=3, fontsize=9)
+        bars.bar_label(rects, padding=3, fontsize=9, rotation=90)
         bars.set(ylabel="Intersection Size", xlim=(-.5, m - .5),
                  ylim=(0, max(values) * 1.18))
         bars.yaxis.set_major_locator(MaxNLocator(integer=True))
@@ -141,4 +204,6 @@ def upset_plot(data, orientation="horizontal", sort_by="count", top=None,
     matrix.spines[["left", "bottom"]].set_visible(False)
     if orientation == "horizontal":
         sets.spines["left"].set_visible(False)
+    _size_plot(fig, matrix, bars, sets, m if orientation == "vertical" else n,
+               n if orientation == "vertical" else m, orientation, element_size)
     return fig, (bars, matrix, sets)
