@@ -5,6 +5,7 @@ from statistics import NormalDist
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.figure import SubFigure
 from matplotlib.patches import Rectangle
 
 
@@ -21,12 +22,13 @@ def _density(values, grid):
 
 
 def raincloud_plot(data, *, orientation="horizontal", metrics="quantile",
-                   colors=None, figsize=None, coverage=.95, seed=0):
+                   colors=None, figsize=None, coverage=.95, seed=0, subfig=None):
     """Plot one sample or a label-to-sample mapping; return ``(fig, ax)``.
 
     ``metrics='quantile'`` draws median, IQR and full range. ``'spread'``
     draws mean, mean ± sample standard deviation and an approximate central
     observation interval under a normal model. Missing values are omitted.
+    ``subfig`` draws into a SubFigure and is returned in place of a new Figure.
     """
     if orientation not in {"horizontal", "vertical"}:
         raise ValueError("orientation must be 'horizontal' or 'vertical'")
@@ -34,6 +36,10 @@ def raincloud_plot(data, *, orientation="horizontal", metrics="quantile",
         raise ValueError("metrics must be 'quantile' or 'spread'")
     if not 0 < coverage < 1:
         raise ValueError("coverage must be between 0 and 1")
+    if subfig is not None and not isinstance(subfig, SubFigure):
+        raise TypeError("subfig must be a matplotlib SubFigure")
+    if subfig is not None and figsize is not None:
+        raise ValueError("figsize is controlled by the parent figure when using subfig")
 
     groups = data if isinstance(data, Mapping) else {"Данные": data}
     if not groups:
@@ -62,10 +68,13 @@ def raincloud_plot(data, *, orientation="horizontal", metrics="quantile",
         summaries.append((left, center, right, whiskers))
 
     count = len(samples)
-    if figsize is None:
-        figsize = (9, max(3, 1.7 + .7 * count)) if orientation == "horizontal" else (
-            max(4.5, 1.7 + .7 * count), 7)
-    fig, ax = plt.subplots(figsize=figsize, layout="constrained")
+    if subfig is None:
+        if figsize is None:
+            figsize = (9, max(3, 1.7 + .7 * count)) if orientation == "horizontal" else (
+                max(4.5, 1.7 + .7 * count), 7)
+        fig, ax = plt.subplots(figsize=figsize, layout="constrained")
+    else:
+        fig, ax = subfig, subfig.subplots()
     palette = plt.rcParams["axes.prop_cycle"].by_key()["color"]
     low = min(v.min() for v in samples.values())
     high = max(v.max() for v in samples.values())

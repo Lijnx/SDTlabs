@@ -5,7 +5,9 @@ from numbers import Real
 
 import matplotlib.pyplot as plt
 import pandas as pd
+from matplotlib.figure import SubFigure
 from matplotlib.ticker import MaxNLocator
+from matplotlib.transforms import Bbox
 
 _DEFAULT_CELL_SIZE = 20
 
@@ -72,8 +74,8 @@ def generate_counts(data, include_empty=False):
 
 
 def upset_plot(data, orientation="horizontal", sort_by="count", top=None,
-               include_empty=False, figsize=None, element_size=None):
-    """Plot intersections; size by matrix cells or fit a requested figure size."""
+               include_empty=False, figsize=None, element_size=None, subfig=None):
+    """Plot intersections in a new Figure or a supplied SubFigure."""
     if orientation not in {"vertical", "horizontal"}:
         raise ValueError("orientation must be 'vertical' or 'horizontal'")
     if sort_by not in {"count", "degree"}:
@@ -82,11 +84,15 @@ def upset_plot(data, orientation="horizontal", sort_by="count", top=None,
         raise ValueError("top must be a positive integer")
     if figsize is not None and element_size is not None:
         raise ValueError("choose either figsize or element_size")
+    if subfig is not None and not isinstance(subfig, SubFigure):
+        raise TypeError("subfig must be a matplotlib SubFigure")
+    if subfig is not None and (figsize is not None or element_size is not None):
+        raise ValueError("figsize and element_size are controlled by the parent figure when using subfig")
     if element_size is not None and (isinstance(element_size, bool)
                                     or not isinstance(element_size, Real)
                                     or not math.isfinite(element_size) or element_size <= 0):
         raise ValueError("element_size must be a positive number of points")
-    if figsize is None:
+    if figsize is None and subfig is None:
         element_size = _DEFAULT_CELL_SIZE if element_size is None else element_size
 
     if isinstance(data, pd.DataFrame):
@@ -122,11 +128,13 @@ def upset_plot(data, orientation="horizontal", sort_by="count", top=None,
     cell = element_size / 72 if element_size is not None else None
 
     if orientation == "vertical":
-        size = figsize if figsize is not None else (
-            max(5, (n + 17.5) * cell + 1), max(4, (m + 3.5) * cell + 1))
-        fig = plt.figure(figsize=size,
-                         layout="constrained")
-        fig.get_layout_engine().set(w_pad=.01, h_pad=.01, wspace=0, hspace=0)
+        if subfig is None:
+            size = figsize if figsize is not None else (
+                max(5, (n + 17.5) * cell + 1), max(4, (m + 3.5) * cell + 1))
+            fig = plt.figure(figsize=size, layout="constrained")
+            fig.get_layout_engine().set(w_pad=.01, h_pad=.01, wspace=0, hspace=0)
+        else:
+            fig = subfig
         grid = fig.add_gridspec(2, 2, width_ratios=[n, 17.5],
                                 height_ratios=[3.5, m], hspace=0)
         sets = fig.add_subplot(grid[0, 0])
@@ -154,12 +162,14 @@ def upset_plot(data, orientation="horizontal", sort_by="count", top=None,
         for j in range(0, n, 2):
             matrix.axvspan(j - .5, j + .5, color=stripe, zorder=0)
     else:
-        size = figsize if figsize is not None else (
-            max(5, (m + 5.3) * cell + max(1.2, .08 * max(map(len, names)))),
-            max(4, (n + max(16, 3 * n)) * cell + .8))
-        fig = plt.figure(figsize=size,
-                         layout="constrained")
-        fig.get_layout_engine().set(w_pad=.01, h_pad=.01, wspace=0, hspace=0)
+        if subfig is None:
+            size = figsize if figsize is not None else (
+                max(5, (m + 5.3) * cell + max(1.2, .08 * max(map(len, names)))),
+                max(4, (n + max(16, 3 * n)) * cell + .8))
+            fig = plt.figure(figsize=size, layout="constrained")
+            fig.get_layout_engine().set(w_pad=.01, h_pad=.01, wspace=0, hspace=0)
+        else:
+            fig = subfig
         grid = fig.add_gridspec(2, 2,
                                 width_ratios=[5.3, max(10, m)],
                                 wspace=0,
@@ -212,9 +222,21 @@ def upset_plot(data, orientation="horizontal", sort_by="count", top=None,
     if orientation == "horizontal":
         # The upper left y-axis must not leave a gap between the lower panels.
         position = sets.get_position()
-        gap = .05 / fig.get_figwidth()
-        fig.set_layout_engine(None)
-        sets.set_position((matrix.get_position().x0 - position.width - gap,
-                           position.y0, position.width, position.height))
-        sets.set_in_layout(True)
+        gap = .05 * fig.dpi / fig.bbox.width
+        if subfig is None:
+            fig.set_layout_engine(None)
+            sets.set_position((matrix.get_position().x0 - position.width - gap,
+                               position.y0, position.width, position.height))
+        else:
+            # Keep the lower labels in the parent layout while positioning Set Size.
+            matrix.set_xlabel(" ", labelpad=35)
+
+            def place_sets(ax, renderer):
+                matrix_position = matrix.get_position()
+                return Bbox.from_bounds(matrix_position.x0 - position.width - gap,
+                                        matrix_position.y0, position.width,
+                                        matrix_position.height)
+
+            sets.set_axes_locator(place_sets)
+        sets.set_in_layout(subfig is None)
     return fig, (bars, matrix, sets)

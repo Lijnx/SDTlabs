@@ -48,3 +48,21 @@ fig, ax = raincloud_plot(samples, orientation="horizontal")
 - `seed` управляет разбросом точек по дорожке и позволяет воспроизвести расположение.
 
 Функция возвращает `Figure` и ось `Axes`. Подписи значений и заголовок задаются через `ax.set(...)`.
+
+# Несколько графиков в одном Figure
+
+Обе функции принимают `subfig` — заранее созданный `matplotlib.figure.SubFigure`. Они рисуют только внутри него и возвращают этот `SubFigure` вместо нового `Figure` вместе со своими осями. Размер всей композиции задаётся родительским `Figure`; при использовании `subfig` параметры `figsize` (а у UpSet и `element_size`) не задаются.
+
+```python
+import matplotlib.pyplot as plt
+import pandas as pd
+from utils import raincloud_plot, upset_plot
+
+fig = plt.figure(figsize=(14, 5), layout="constrained")
+left, right = fig.subfigures(1, 2)
+
+raincloud_plot({"A": [1, 2, 3], "B": [2, 3, 4]}, subfig=left)
+features = pd.DataFrame({"A": [1, 1, 0], "B": [0, 1, 1]})
+upset_plot(features, subfig=right)
+plt.show()
+```
