@@ -87,6 +87,7 @@ def raincloud_plot(data, *, orientation="horizontal", metrics="quantile",
     rng = np.random.default_rng(seed)
     horizontal = orientation == "horizontal"
     scatter_marks = []
+    label_colors = []
 
     def line(start, end, level, **style):
         if horizontal:
@@ -100,6 +101,7 @@ def raincloud_plot(data, *, orientation="horizontal", metrics="quantile",
             zip(samples.items(), densities, summaries)):
         color = colors[label] if isinstance(colors, Mapping) else (
             colors[i] if colors is not None else palette[i % len(palette)])
+        label_colors.append(color)
         height = density / maximum * .88
         if horizontal:
             ax.fill_between(grid, 0, height, color=color, alpha=.2, zorder=1)
@@ -136,9 +138,12 @@ def raincloud_plot(data, *, orientation="horizontal", metrics="quantile",
             ax.plot([box - .095, box + .095], [center, center], color=color, lw=2.2, zorder=6)
 
     levels = scatter_levels + box_levels
-    labels = list(samples) * 2
-    if count == 1:
-        labels = [f"{labels[0]} · точки", f"{labels[0]} · сводка"]
+    names = list(samples)
+    prefix = [f"{name}: " for name in names] if count > 1 else [""]
+    labels = ([f"{part}n = {len(values)}"
+               for part, values in zip(prefix, samples.values())]
+              + [f"{part}{'med' if metrics == 'quantile' else 'avg'} = {summary[1]:.3g}"
+                 for part, summary in zip(prefix, summaries)])
     lower = box_levels[-1] - .22
     if horizontal:
         ax.set(xlim=(grid[0], grid[-1]), ylim=(lower, 1.05),
@@ -150,6 +155,9 @@ def raincloud_plot(data, *, orientation="horizontal", metrics="quantile",
                xticks=levels, xticklabels=labels)
         ax.spines[["top", "right", "bottom"]].set_visible(False)
         ax.tick_params(axis="x", length=0, labelrotation=45)
+    for tick, color in zip(ax.get_yticklabels() if horizontal else ax.get_xticklabels(),
+                           label_colors * 2):
+        tick.set_color(color)
     if count > 1:
         ax.legend(frameon=False, loc="upper right" if horizontal else "upper left")
 
