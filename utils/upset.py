@@ -126,23 +126,24 @@ def upset_plot(data, orientation="horizontal", sort_by="count", top=None,
             max(5, (n + 17.5) * cell + 1), max(4, (m + 3.5) * cell + 1))
         fig = plt.figure(figsize=size,
                          layout="constrained")
+        fig.get_layout_engine().set(w_pad=.01, h_pad=.01, wspace=0, hspace=0)
         grid = fig.add_gridspec(2, 2, width_ratios=[n, 17.5],
-                                height_ratios=[3.5, m])
+                                height_ratios=[3.5, m], hspace=0)
         sets = fig.add_subplot(grid[0, 0])
         matrix = fig.add_subplot(grid[1, 0], sharex=sets)
         bars = fig.add_subplot(grid[1, 1], sharey=matrix)
         rects = sets.bar(range(n), set_counts, color=ink, width=.7)
-        sets.bar_label(rects, padding=3, fontsize=9, rotation=270)
+        sets.bar_label(rects, padding=3, fontsize=9, rotation=90)
         sets.set(xlim=(-.5, n - .5),
                  ylim=(0, max(set_counts or [0]) * 1.18 or 1))
         sets.yaxis.set_major_locator(MaxNLocator(nbins=4, integer=True))
         sets.tick_params(axis="x", bottom=False, labelbottom=False)
-        sets.set_ylabel("Set Size", rotation=270, labelpad=28)
+        sets.set_ylabel("Set Size", rotation=90, labelpad=4)
         matrix.set(ylim=(m - .5, -.5), xticks=range(n), xticklabels=names)
-        matrix.tick_params(axis="x", top=True, labeltop=True, bottom=False,
-                           labelbottom=False, length=0, pad=3, labelsize=9)
+        matrix.tick_params(axis="x", top=False, labeltop=False, bottom=True,
+                           labelbottom=True, length=0, pad=3, labelsize=9)
         for label in matrix.get_xticklabels():
-            label.set(rotation=270, ha="center", va="bottom")
+            label.set(rotation=45, ha="right", rotation_mode="anchor")
         matrix.tick_params(axis="y", left=False, labelleft=False)
         rects = bars.barh(range(m), values, color=ink, height=.7)
         bars.bar_label(rects, padding=3, fontsize=9)
@@ -158,9 +159,10 @@ def upset_plot(data, orientation="horizontal", sort_by="count", top=None,
             max(4, (n + max(16, 3 * n)) * cell + .8))
         fig = plt.figure(figsize=size,
                          layout="constrained")
+        fig.get_layout_engine().set(w_pad=.01, h_pad=.01, wspace=0, hspace=0)
         grid = fig.add_gridspec(2, 2,
                                 width_ratios=[5.3, max(10, m)],
-                                wspace=.02,
+                                wspace=0,
                                 height_ratios=[max(16, 3 * n), n])
         bars = fig.add_subplot(grid[0, 1])
         matrix = fig.add_subplot(grid[1, 1], sharex=bars)
@@ -173,7 +175,8 @@ def upset_plot(data, orientation="horizontal", sort_by="count", top=None,
         bars.tick_params(axis="x", bottom=False, labelbottom=False)
         matrix.set(ylim=(n - .5, -.5), yticks=range(n), yticklabels=names)
         matrix.tick_params(axis="x", bottom=False, labelbottom=False)
-        matrix.tick_params(axis="y", length=0, pad=3)
+        matrix.tick_params(axis="y", left=False, labelleft=False,
+                           right=True, labelright=True, length=0, pad=3)
         rects = sets.barh(range(n), set_counts, color=ink, height=.7)
         for j, count in enumerate(set_counts):
             sets.text(count + max(set_counts or [0]) * .02, j, str(count),
@@ -206,4 +209,12 @@ def upset_plot(data, orientation="horizontal", sort_by="count", top=None,
         sets.spines["left"].set_visible(False)
     _size_plot(fig, matrix, bars, sets, m if orientation == "vertical" else n,
                n if orientation == "vertical" else m, orientation, element_size)
+    if orientation == "horizontal":
+        # The upper left y-axis must not leave a gap between the lower panels.
+        position = sets.get_position()
+        gap = .05 / fig.get_figwidth()
+        fig.set_layout_engine(None)
+        sets.set_position((matrix.get_position().x0 - position.width - gap,
+                           position.y0, position.width, position.height))
+        sets.set_in_layout(True)
     return fig, (bars, matrix, sets)
