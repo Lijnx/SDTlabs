@@ -5,21 +5,23 @@ from numbers import Integral
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.colors import is_color_like, to_rgba
 from matplotlib.ticker import AutoMinorLocator, MultipleLocator
 from sklearn.metrics import auc, roc_curve
 
 
+from ._style import BASE_STYLE, merge_style, sample_colors, style_axes
+
+
 AUROC_STYLE = {
-    'colors': None, 'line_width': 2.5, 'line_style': '-',
+    **BASE_STYLE, 'colors': None, 'line_width': 2.5, 'line_style': '-',
     'show_bootstrap': True, 'bootstrap_every': 10,
     'bootstrap_width': .7, 'bootstrap_alpha': .08,
     'show_band': True, 'band_alpha': .18,
     'baseline_color': '#777777', 'baseline_width': 1.2, 'baseline_style': '--',
     'axis_color': '#333333', 'axis_width': 1.1,
     'major_step': .2, 'minor_divisions': 2, 'grid': True, 'grid_alpha': .2,
-    'font_family': 'DejaVu Sans', 'label_size': 11, 'tick_size': 9,
-    'title_size': 12, 'legend_size': 9, 'legend': True,
+    'label_size': 11, 'tick_size': 9,
+    'legend_size': 9, 'legend': True, 'legend_location': 'lower right',
     'titles': True, 'title': 'ROC-кривые', 'figsize': (6, 6),
 }
 
@@ -38,10 +40,7 @@ def auroc_plot(y_true, scores, *, n_bootstrap=500, confidence=.95, seed=0,
     conditional on the fitted models. No models are retrained. Display thinning
     never changes the band; ``n_bootstrap=0`` disables both bootstrap layers.
     """
-    options = AUROC_STYLE | (style or {})
-    unknown = set(options) - AUROC_STYLE.keys()
-    if unknown:
-        raise ValueError(f"unknown style keys: {sorted(unknown)}")
+    options = merge_style(AUROC_STYLE, style)
     if isinstance(n_bootstrap, bool) or not isinstance(n_bootstrap, Integral) or n_bootstrap < 0:
         raise ValueError('n_bootstrap must be a non-negative integer')
     if not 0 < confidence < 1:
@@ -58,21 +57,13 @@ def auroc_plot(y_true, scores, *, n_bootstrap=500, confidence=.95, seed=0,
     models = scores if isinstance(scores, Mapping) else {'Модель': scores}
     if not models:
         raise ValueError('scores must contain at least one model')
-    palette = plt.rcParams['axes.prop_cycle'].by_key()['color']
-    colors = options['colors']
-    if colors is not None and not isinstance(colors, Mapping):
-        palette = [colors] if is_color_like(colors) else list(colors)
-        if not palette:
-            raise ValueError('colors cannot be empty')
+    colors = sample_colors(models, options['colors'])
     prepared = []
-    for i, (name, values) in enumerate(models.items()):
+    for (name, values), color in zip(models.items(), colors):
         values = np.asarray(values, dtype=float)
         if values.shape != y.shape or not np.isfinite(values).all():
             raise ValueError(f'scores for {name!r} must be finite and have the same 1D shape as y_true')
-        color = palette[i % len(palette)]
-        if isinstance(colors, Mapping):
-            color = colors.get(name, color)
-        prepared.append((str(name), values, to_rgba(color)))
+        prepared.append((str(name), values, color))
 
     if ax is None:
         fig, ax = plt.subplots(figsize=options['figsize'], layout='constrained')
@@ -112,21 +103,11 @@ def auroc_plot(y_true, scores, *, n_bootstrap=500, confidence=.95, seed=0,
     ax.set(xlim=(0, 1), ylim=(0, 1), xlabel='False Positive Rate (FPR)',
            ylabel='True Positive Rate (TPR)')
     ax.set_box_aspect(1)
-    for spine in ax.spines.values():
-        spine.set(color=options['axis_color'], linewidth=options['axis_width'])
     for axis in (ax.xaxis, ax.yaxis):
         axis.set_major_locator(MultipleLocator(options['major_step']))
         axis.set_minor_locator(AutoMinorLocator(options['minor_divisions']))
-        axis.label.set(fontsize=options['label_size'], family=options['font_family'])
-    ax.tick_params(colors=options['axis_color'], labelsize=options['tick_size'])
-    for tick in (*ax.get_xticklabels(), *ax.get_yticklabels()):
-        tick.set_fontfamily(options['font_family'])
-    ax.set_axisbelow(True)
-    ax.grid(options['grid'], alpha=options['grid_alpha'])
-    if options['titles']:
-        ax.set_title(options['title'], fontsize=options['title_size'],
-                     fontfamily=options['font_family'])
+    style_axes(ax, options)
     if options['legend']:
-        ax.legend(loc='lower right', frameon=False,
+        ax.legend(loc=options['legend_location'], frameon=False,
                   prop={'family': options['font_family'], 'size': options['legend_size']})
     return fig, ax
