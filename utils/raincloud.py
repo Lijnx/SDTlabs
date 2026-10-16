@@ -1,7 +1,7 @@
 """Raincloud plots with shared densities and separate observation rows."""
 
 from collections.abc import Mapping
-from statistics import NormalDist
+from numbers import Integral
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -12,6 +12,7 @@ from ._style import BASE_STYLE, auto, merge_style, sample_colors, style_axes
 
 
 RAINCLOUD_STYLE = {
+    'center': 'median', 'box': 'iqr', 'whiskers': 'range',
     **BASE_STYLE, 'orientation': 'horizontal', 'colors': None,
     'density_width': 2.5, 'density_alpha': .2, 'density_height': .88,
     'scatter_size': None, 'scatter_alpha': None, 'scatter_marker': 'o', 'jitter': .08,
@@ -34,21 +35,51 @@ def _density(values, grid):
     return np.exp(-.5 * distances ** 2).mean(axis=1) / (bandwidth * np.sqrt(2 * np.pi))
 
 
-def raincloud_plot(data, *, metrics='quantile', coverage=.95, seed=0,
+def _interval(values, metric, center_fn, coverage, confidence, n_bootstrap, rng):
+    """Return summary bounds; percentile bootstrap estimates the selected center."""
+    if metric == 'iqr':
+        return np.quantile(values, [.25, .75])
+    if metric == 'range':
+        return values.min(), values.max()
+    if metric == 'std':
+        mean = values.mean()
+        std = np.std(values, ddof=1) if len(values) > 1 else 0
+        return mean - std, mean + std
+    if metric == 'percentile':
+        return np.quantile(values, [(1 - coverage) / 2, (1 + coverage) / 2])
+    estimates = np.empty(n_bootstrap)
+    for start in range(0, n_bootstrap, 256):
+        size = min(256, n_bootstrap - start)
+        samples = rng.choice(values, size=(size, len(values)), replace=True)
+        estimates[start:start + size] = center_fn(samples, axis=1)
+    return np.quantile(estimates, [(1 - confidence) / 2, (1 + confidence) / 2])
+
+
+def raincloud_plot(data, *, coverage=.95, confidence=.95, n_bootstrap=2000, seed=0,
                    style=None, subfig=None):
     """Plot samples; return ``(fig, ax)``. Appearance overrides RAINCLOUD_STYLE.
 
-    Quantile summaries show median, IQR and range; spread summaries show mean,
-    ±sample SD and a normal-model observation interval. Missing values are omitted.
+    STYLE selects center (median/mean); box and whiskers independently accept
+    iqr/std/range/percentile/ci. SD is centered on the mean. Coverage controls
+    empirical observation intervals; confidence controls percentile bootstrap
+    CIs of the selected center. Seed reproduces bootstrap and jitter independently.
+    Missing values are omitted.
     None scatter size/alpha enables adaptation; explicit values are never resized.
     A supplied SubFigure controls the figure size, overriding style['figsize'].
     """
     options = merge_style(RAINCLOUD_STYLE, style)
     horizontal = options['orientation'] == 'horizontal'
-    if metrics not in {'quantile', 'spread'}:
-        raise ValueError('metrics must be quantile or spread')
+    intervals = {'iqr', 'std', 'range', 'percentile', 'ci'}
+    for name, choices in {'center': {'median', 'mean'}, 'box': intervals,
+                          'whiskers': intervals}.items():
+        if options[name] not in choices:
+            raise ValueError(f'{name} must be one of {sorted(choices)}')
     if not 0 < coverage < 1:
         raise ValueError('coverage must be between 0 and 1')
+    if not 0 < confidence < 1:
+        raise ValueError('confidence must be between 0 and 1')
+    if isinstance(n_bootstrap, bool) or not isinstance(n_bootstrap, Integral) or n_bootstrap < 1:
+        raise ValueError('n_bootstrap must be a positive integer')
     if options['row_gap'] <= 0 or options['density_height'] <= 0 or options['box_height'] <= 0:
         raise ValueError('row_gap, density_height and box_height must be positive')
     if options['jitter'] < 0:
@@ -70,16 +101,15 @@ def raincloud_plot(data, *, metrics='quantile', coverage=.95, seed=0,
         samples[str(label)] = values
 
     summaries = []
-    z = NormalDist().inv_cdf((1 + coverage) / 2)
+    bootstrap_rng = np.random.default_rng(seed)
+    center_fn = np.median if options['center'] == 'median' else np.mean
     for values in samples.values():
-        if metrics == 'quantile':
-            left, center, right = np.quantile(values, [.25, .5, .75])
-            whiskers = (values.min(), values.max())
-        else:
-            center = values.mean()
-            std = np.std(values, ddof=1) if len(values) > 1 else 0
-            left, right = center - std, center + std
-            whiskers = (center - z * std, center + z * std)
+        bounds = {metric: _interval(values, metric, center_fn, coverage, confidence,
+                                    n_bootstrap, bootstrap_rng)
+                  for metric in dict.fromkeys([options['box'], options['whiskers']])}
+        center = center_fn(values)
+        left, right = bounds[options['box']]
+        whiskers = bounds[options['whiskers']]
         summaries.append((left, center, right, whiskers))
 
     count = len(samples)
@@ -90,8 +120,10 @@ def raincloud_plot(data, *, metrics='quantile', coverage=.95, seed=0,
     else:
         fig, ax = subfig, subfig.subplots()
     colors = sample_colors(samples, options['colors'])
-    low = min(*(v.min() for v in samples.values()), *(s[3][0] for s in summaries))
-    high = max(*(v.max() for v in samples.values()), *(s[3][1] for s in summaries))
+    low = min(*(v.min() for v in samples.values()),
+              *(min(s[0], s[1], s[3][0]) for s in summaries))
+    high = max(*(v.max() for v in samples.values()),
+               *(max(s[1], s[2], s[3][1]) for s in summaries))
     padding = (high - low or max(abs(low) * .1, 1)) * .05
     grid = np.linspace(low - padding, high + padding, 256)
     densities = [_density(v, grid) for v in samples.values()]
@@ -138,7 +170,7 @@ def raincloud_plot(data, *, metrics='quantile', coverage=.95, seed=0,
     labels = list(samples) * 2
     if options['show_stats']:
         prefix = [f'{name}: ' for name in samples] if count > 1 else ['']
-        center_name = 'med' if metrics == 'quantile' else 'avg'
+        center_name = 'med' if options['center'] == 'median' else 'avg'
         labels = ([f'{part}n = {len(values)}' for part, values in zip(prefix, samples.values())]
                   + [f"{part}{center_name} = {s[1]:{options['value_format']}}"
                      for part, s in zip(prefix, summaries)])
