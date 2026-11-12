@@ -1,6 +1,6 @@
 # Общие правила STYLE
 
-`raincloud_plot`, `upset_plot`, `auroc_plot` и `scatter_plot` принимают `style=None`. Передавайте только нужные изменения: функция дополняет их значениями из `RAINCLOUD_STYLE`, `UPSET_STYLE`, `AUROC_STYLE` или `SCATTER_STYLE`. Все четыре словаря экспортируются из `utils`. Исходные словари не изменяются, неизвестные ключи вызывают ошибку.
+`raincloud_plot`, `upset_plot`, `auroc_plot`, `pr_plot` и `scatter_plot` принимают `style=None`. Передавайте только нужные изменения: функция дополняет их значениями из `RAINCLOUD_STYLE`, `UPSET_STYLE`, `AUROC_STYLE`, `PR_STYLE` или `SCATTER_STYLE`. Все словари экспортируются из `utils`. Исходные словари не изменяются, неизвестные ключи вызывают ошибку.
 
 ```python
 from utils import raincloud_plot, upset_plot
@@ -180,7 +180,7 @@ for subfig, (x_values, y_values) in zip(fig.subfigures(1, 2), datasets):
 
 # AUROC
 
-`auroc_plot` строит квадратные ROC-оси, выводит AUROC в легенде и показывает диагональ случайного ранжирования (AUROC = 0.5).
+`auroc_plot` строит квадратные ROC-оси, выводит AUROC и его бутстрэп-интервал в легенде и показывает диагональ случайного ранжирования (AUROC = 0.5).
 
 ```python
 from utils import auroc_plot
@@ -198,7 +198,7 @@ fig, ax = auroc_plot(
 
 Для одной модели достаточно `auroc_plot(y_test, p_logreg)`. Принимаются одномерные конечные оценки: вероятности положительного класса или `decision_function`, где большие значения соответствуют классу 1. `y_true` должен содержать оба класса 0 и 1. Результат `predict_proba` передаётся как `[:, 1]`. Все прогнозы должны относиться к одним объектам в одинаковом порядке.
 
-- `n_bootstrap=500` задаёт число повторений; `0` отключает линии и полосу. `confidence=.95` задаёт уровень поточечных интервалов, `seed` — воспроизводимость.
+- `n_bootstrap=500` задаёт число повторений; `0` оставляет основную кривую и baseline без интервалов, если готовый `bootstrap` не передан. `confidence=.95` задаёт уровень интервалов, `seed` — воспроизводимость.
 - `show_bootstrap` и `show_band` независимо включают слои. `bootstrap_every=25` показывает повторения 0, 25, 50, … — 20 линий при 500 повторениях. Полоса использует все повторения независимо от прореживания и видимости линий.
 - `line_width`, `line_style` задают основные линии; `bootstrap_width`, `bootstrap_alpha` — повторения; `band_alpha` — прозрачность полосы.
 - `baseline_color`, `baseline_width`, `baseline_style` настраивают диагональ. `major_step`, `minor_divisions` задают деления. `colors`, `legend`, `legend_size`, `legend_location` настраивают группы и легенду.
@@ -207,9 +207,46 @@ fig, ax = auroc_plot(
 
 Возвращает `(fig, ax)`. Область осей остаётся квадратной при любом `figsize`.
 
+# PR
+
+`pr_plot` принимает те же `y_true`, оценки моделей, `n_bootstrap`, `confidence`, `seed` и `ax`, что и `auroc_plot`. Стиль задается через `PR_STYLE`: общие шрифты и оси, `colors`, `line_width`, `line_style`, `show_bootstrap`, `bootstrap_every`, `bootstrap_alpha`, `bootstrap_width`, `show_band`, `band_alpha`, настройки baseline и легенды.
+
+```python
+from utils import pr_plot
+
+fig, ax = pr_plot(y_test, {'LDA': lda_score, 'SVM': svm_score},
+                  n_bootstrap=1000, confidence=.95, seed=42,
+                  style={'show_bootstrap': False, 'title': 'Сравнение PR'})
+```
+
+Кривая ступенчатая; в легенде указана Average Precision (AP), не трапецеидальная площадь. Baseline равен доле класса 1. Стратифицированный бутстрэп использует одинаковые выборки для всех моделей без переобучения. Показываются percentile-CI метрики и поточечные интервалы precision на сетке recall. `n_bootstrap=0` оставляет только кривую и baseline.
+
+## Общий расчет ROC и PR
+
+Обе функции используют `bootstrap_curves(y_true, score, n_bootstrap=500, confidence=.95, seed=0, bootstrap_every=10, copies=None, curves=('roc', 'pr'))`. Он рассчитывает результаты для одной модели: обе кривые на одних бутстрэп-выборках или только выбранную через `curves=('roc',)` / `curves=('pr',)`. При самостоятельном расчете `auroc_plot` и `pr_plot` запрашивают только свой тип кривой.
+
+Результат содержит общую сетку `grid` и словари `roc` / `pr` для выбранных кривых:
+- `value` — AUROC / AP;
+- `ci` — нижняя и верхняя границы percentile-интервала метрики;
+- `band` — нижняя и верхняя поточечные границы на сетке;
+- `lines` — бутстрэп-кривые на той же сетке, прореженные через `bootstrap_every`.
+
+Все повторения участвуют в расчете интервалов независимо от прореживания. `copies` задает число копий каждого исходного объекта: бутстрэп переносит их вместе. Число повторений должно быть положительным. Для сравнения моделей в отдельных вызовах `bootstrap_curves` используйте одинаковые `y_true`, фиксированный `seed` и `copies`: тогда выборки будут парными.
+
+Готовые расчеты принимают **обе** функции через `bootstrap={'LDA': summary}`; они имеют приоритет над `n_bootstrap`. Это позволяет переиспользовать расчет и сохранять групповой бутстрэп при кросс-валидации:
+
+```python
+from utils import auroc_plot, bootstrap_curves, pr_plot
+
+summary = bootstrap_curves(y_test, lda_score, n_bootstrap=1000, seed=42)
+scores, intervals = {'LDA': lda_score}, {'LDA': summary}
+auroc_plot(y_test, scores, bootstrap=intervals)
+pr_plot(y_test, scores, bootstrap=intervals)
+```
+
 # Несколько графиков в одном Figure
 
-Raincloud и UpSet принимают `subfig` и возвращают его вместо нового Figure. AUROC и scatter принимают готовую ось `ax`, в том числе созданную внутри SubFigure. Размер всей композиции задаёт родительская фигура.
+Raincloud и UpSet принимают `subfig` и возвращают его вместо нового Figure. AUROC, PR и scatter принимают готовую ось `ax`, в том числе созданную внутри SubFigure. Размер всей композиции задаёт родительская фигура.
 
 ```python
 import matplotlib.pyplot as plt

@@ -1,14 +1,10 @@
-"""Square ROC plots with stratified bootstrap curves and pointwise intervals."""
-
-from collections.abc import Mapping
-from numbers import Integral
+"""Квадратные ROC-графики со стратифицированным бутстрэпом."""
 
 import matplotlib.pyplot as plt
-import numpy as np
 from matplotlib.ticker import AutoMinorLocator, MultipleLocator
-from sklearn.metrics import auc, roc_curve
+from numpy.random import SeedSequence
 
-
+from ._curves import bootstrap_curves, prepare_scores, roc_values
 from ._style import BASE_STYLE, merge_style, sample_colors, style_axes
 
 
@@ -27,75 +23,42 @@ AUROC_STYLE = {
 
 
 def auroc_plot(y_true, scores, *, n_bootstrap=500, confidence=.95, seed=0,
-               style=None, ax=None):
-    """Plot binary ROC curves; return ``(figure, axes)``.
+               style=None, ax=None, bootstrap=None):
+    """Построить ROC с AUROC и поточечными интервалами; вернуть (fig, ax).
 
-    ``y_true`` contains both 0 and 1; larger scores indicate class 1.
-    ``scores`` is a 1D array or a name-to-array mapping, in the same row order.
-    ``style`` overrides selected keys of ``AUROC_STYLE``. An existing ``ax``
-    can belong to a Figure or SubFigure; its plotting area is always square.
-
-    Bootstrap resamples observations within each class, using the same indices
-    for all models. The percentile band is pointwise on a shared FPR grid,
-    conditional on the fitted models. No models are retrained. Display thinning
-    never changes the band; ``n_bootstrap=0`` disables both bootstrap layers.
+    Большие оценки соответствуют классу 1. Стратифицированный бутстрэп
+    не переобучает модели. Готовые расчеты bootstrap_curves можно передать
+    через bootstrap; они имеют приоритет над n_bootstrap.
     """
     options = merge_style(AUROC_STYLE, style)
-    if isinstance(n_bootstrap, bool) or not isinstance(n_bootstrap, Integral) or n_bootstrap < 0:
-        raise ValueError('n_bootstrap must be a non-negative integer')
-    if not 0 < confidence < 1:
-        raise ValueError('confidence must be between 0 and 1')
-    every = options['bootstrap_every']
-    if isinstance(every, bool) or not isinstance(every, Integral) or every < 1:
-        raise ValueError('bootstrap_every must be a positive integer')
-    if options['major_step'] <= 0 or options['minor_divisions'] < 1:
-        raise ValueError('major_step must be positive and minor_divisions must be at least 1')
-
-    y = np.asarray(y_true)
-    if y.ndim != 1 or not np.isin(y, [0, 1]).all() or len(np.unique(y)) != 2:
-        raise ValueError('y_true must be a 1D array containing both classes 0 and 1')
-    models = scores if isinstance(scores, Mapping) else {'Модель': scores}
-    if not models:
-        raise ValueError('scores must contain at least one model')
-    colors = sample_colors(models, options['colors'])
-    prepared = []
-    for (name, values), color in zip(models.items(), colors):
-        values = np.asarray(values, dtype=float)
-        if values.shape != y.shape or not np.isfinite(values).all():
-            raise ValueError(f'scores for {name!r} must be finite and have the same 1D shape as y_true')
-        prepared.append((str(name), values, color))
-
+    y, models = prepare_scores(y_true, scores)
+    if n_bootstrap < 0 or not 0 < confidence < 1 or options['bootstrap_every'] < 1:
+        raise ValueError('invalid bootstrap count, confidence or bootstrap_every')
+    if bootstrap is None and n_bootstrap:
+        seed = SeedSequence(seed)
+        bootstrap = {name: bootstrap_curves(y, score, n_bootstrap=n_bootstrap,
+                                           confidence=confidence, seed=seed, curves=('roc',),
+                                           bootstrap_every=options['bootstrap_every'])
+                     for name, score in models.items()}
     if ax is None:
         fig, ax = plt.subplots(figsize=options['figsize'], layout='constrained')
     else:
         fig = ax.figure
-    grid = np.linspace(0, 1, 501)
-    show_band, show_bootstrap = options['show_band'], options['show_bootstrap']
-    repeats = n_bootstrap if show_band or show_bootstrap else 0
-    curves = np.empty((len(prepared), repeats, len(grid))) if show_band and repeats else None
-    groups = [np.flatnonzero(y == cls) for cls in [0, 1]]
-    rng = np.random.default_rng(seed)
-    for b in range(repeats):
-        indices = np.concatenate([rng.choice(group, size=len(group), replace=True)
-                                  for group in groups])
-        for i, (_, values, color) in enumerate(prepared):
-            fpr, tpr, _ = roc_curve(y[indices], values[indices])
-            if curves is not None:
-                curves[i, b] = np.interp(grid, fpr, tpr)
-            if show_bootstrap and b % every == 0:
-                ax.plot(fpr, tpr, color=color, lw=options['bootstrap_width'],
-                        alpha=options['bootstrap_alpha'], zorder=1)
-
-    for i, (name, values, color) in enumerate(prepared):
-        if curves is not None:
-            tail = (1 - confidence) / 2
-            lower, upper = np.quantile(curves[i], [tail, 1 - tail], axis=0)
-            ax.fill_between(grid, lower, upper, color=color,
-                            alpha=options['band_alpha'], linewidth=0, zorder=0)
-        fpr, tpr, _ = roc_curve(y, values)
+    for (name, score), color in zip(models.items(), sample_colors(models, options['colors'])):
+        fpr, tpr, area = roc_values(y, score)
+        label = f'{name}: AUROC = {area:.3f}'
+        if bootstrap is not None:
+            grid, summary = bootstrap[name]['grid'], bootstrap[name]['roc']
+            low, high = summary['ci']
+            label += f' [{low:.3f}; {high:.3f}]'
+            if options['show_band']:
+                ax.fill_between(grid, *summary['band'], color=color,
+                                alpha=options['band_alpha'], linewidth=0, zorder=0)
+            if options['show_bootstrap']:
+                ax.plot(grid, summary['lines'].T, color=color,
+                        lw=options['bootstrap_width'], alpha=options['bootstrap_alpha'], zorder=1)
         ax.plot(fpr, tpr, color=color, lw=options['line_width'],
-                linestyle=options['line_style'], zorder=3,
-                label=f'{name}: AUROC = {auc(fpr, tpr):.3f}')
+                linestyle=options['line_style'], label=label, zorder=3)
     ax.plot([0, 1], [0, 1], color=options['baseline_color'],
             lw=options['baseline_width'], linestyle=options['baseline_style'],
             label='Baseline: AUROC = 0.5', zorder=2)
