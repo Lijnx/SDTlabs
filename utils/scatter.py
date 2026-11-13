@@ -1,4 +1,4 @@
-"""Square scatter plots with grouped OLS fits and shared panel limits."""
+"""Scatter-графики с регрессиями, готовыми слоями и геометрией классов."""
 
 from collections.abc import Mapping
 from numbers import Integral
@@ -10,7 +10,7 @@ import pandas as pd
 from matplotlib.ticker import AutoMinorLocator, MultipleLocator
 from scipy.stats import t
 
-from ._style import BASE_STYLE, merge_style, sample_colors, style_axes
+from ._style import BASE_STYLE, draw_legend, merge_style, sample_colors, style_axes
 
 
 SCATTER_STYLE = {
@@ -26,7 +26,17 @@ SCATTER_STYLE = {
     'xlabel': None, 'ylabel': None, 'major_step': None, 'minor_divisions': 2,
     'grid': True, 'level': None, 'level_axis': 'y', 'level_color': '#777777',
     'level_alpha': .7, 'level_width': 1, 'level_style': '--', 'level_label': None,
-    'legend': True, 'legend_size': 9, 'legend_location': 'best',
+    'legend': True, 'legend_size': 9, 'legend_location': 'best', 'legend_labels': None,
+    'group_labels': None, 'deduplicate': False,
+    'line_colors': None, 'line_styles': None, 'line_width': 2.2,
+    'highlight_color': '#3671a8', 'highlight_marker': '*', 'highlight_size': 13,
+    'highlight_edge_color': 'black', 'highlight_edge_width': .7,
+    'highlight_annotate': False, 'highlight_label_size': 9,
+    'show_centers': False, 'connect_centers': False, 'show_midpoint': False,
+    'show_total_center': False, 'center_marker': 'X', 'center_size': 10,
+    'connection_color': 'black', 'connection_width': 2.5,
+    'midpoint_color': '#ffe082', 'midpoint_size': 7,
+    'total_center_color': '#a879c1', 'total_center_size': 12,
 }
 
 
@@ -85,14 +95,14 @@ def _regression(x, y, confidence, intervals):
     return grid, fitted, mean_half, prediction_half
 
 
-def scatter_plot(x, y, *, groups=None, confidence=.95, style=None, ax=None):
-    """Return (fig, ax); accept paired numeric arrays and optional class labels.
+def scatter_plot(x, y, *, groups=None, confidence=.95, style=None, ax=None,
+                 lines=None, highlights=None):
+    """Показать парные наблюдения и дополнительные слои; вернуть (fig, ax).
 
-    Missing pairs/classes are omitted; infinite coordinates are rejected. OLS
-    fits and intervals are calculated separately for each class. Bands assume
-    independent normal errors with constant variance and are pointwise.
-    Scatter axes in the same root Figure share pooled limits by default, even
-    across SubFigures. Explicit style limits override automatic ranges.
+    Пропуски исключаются попарно. OLS и поточечные интервалы считаются по классам.
+    share_limits объединяет диапазоны scatter-панелей родительской фигуры.
+    lines задает готовые линии, highlights - выделенные точки.
+    deduplicate влияет только на маркеры, но не на регрессии и центры.
     """
     options = merge_style(SCATTER_STYLE, style)
     if not 0 < confidence < 1:
@@ -123,6 +133,8 @@ def scatter_plot(x, y, *, groups=None, confidence=.95, style=None, ax=None):
     if not len(x):
         raise ValueError('no complete observations to plot')
     names = pd.unique(labels)
+    if (options['connect_centers'] or options['show_midpoint']) and len(names) != 2:
+        raise ValueError('connecting centers and their midpoint require exactly two groups')
     colors = sample_colors(names, options['colors'])
     if ax is None:
         fig, ax = plt.subplots(figsize=options['figsize'], layout='constrained')
@@ -132,10 +144,14 @@ def scatter_plot(x, y, *, groups=None, confidence=.95, style=None, ax=None):
     intervals = options['show_confidence'] or options['show_prediction']
     for name, color in zip(names, colors):
         xx, yy = x[labels == name], y[labels == name]
+        visible = np.column_stack([xx, yy])
+        if options['deduplicate']:
+            visible = np.unique(visible, axis=0)
         marker = options['markers'].get(name, 'o') if isinstance(options['markers'], Mapping) else options['markers']
-        ax.scatter(xx, yy, s=options['point_size'], color=color, alpha=options['alpha'],
+        label = options['group_labels'].get(name, str(name)) if options['group_labels'] else str(name)
+        ax.scatter(*visible.T, s=options['point_size'], color=color, alpha=options['alpha'],
                    marker=marker, edgecolors=options['edge_color'], linewidths=options['edge_width'],
-                   label=str(name), zorder=3)
+                   label=label, zorder=3)
         if not (options['show_regression'] or intervals):
             continue
         fitted = _regression(xx, yy, confidence, intervals)
@@ -163,6 +179,48 @@ def scatter_plot(x, y, *, groups=None, confidence=.95, style=None, ax=None):
                             label=f'{name}: {label} {confidence:.0%}', zorder=1)
             bounds[1] = (min(bounds[1][0], (mean - half).min()),
                          max(bounds[1][1], (mean + half).max()))
+    lines = {} if lines is None else lines
+    for (name, values), color in zip(lines.items(), sample_colors(lines, options['line_colors'])):
+        xx, yy = np.asarray(values, dtype=float)
+        if xx.ndim != 1 or not len(xx) or xx.shape != yy.shape or not np.isfinite([xx, yy]).all():
+            raise ValueError('each line must contain two matching finite 1D arrays')
+        line_style = (options['line_styles'] or {}).get(name, '-')
+        ax.plot(xx, yy, color=color, lw=options['line_width'], ls=line_style, label=name, zorder=4)
+        for dim, values in enumerate([xx, yy]):
+            bounds[dim] = (min(bounds[dim][0], values.min()), max(bounds[dim][1], values.max()))
+    for name, point in ({} if highlights is None else highlights).items():
+        point = np.asarray(point, dtype=float)
+        if point.shape != (2,) or not np.isfinite(point).all():
+            raise ValueError('each highlight must contain two finite coordinates')
+        ax.plot(*point, color=options['highlight_color'], marker=options['highlight_marker'],
+                markersize=options['highlight_size'], linestyle='',
+                markeredgecolor=options['highlight_edge_color'],
+                markeredgewidth=options['highlight_edge_width'], label=name, zorder=9)
+        if options['highlight_annotate']:
+            ax.annotate(name, point, xytext=(7, 8), textcoords='offset points',
+                        fontsize=options['highlight_label_size'], fontfamily=options['font_family'],
+                        zorder=10)
+        for dim, value in enumerate(point):
+            bounds[dim] = (min(bounds[dim][0], value), max(bounds[dim][1], value))
+    if any(options[key] for key in ['show_centers', 'connect_centers', 'show_midpoint',
+                                    'show_total_center']):
+        centers = np.array([[x[labels == name].mean(), y[labels == name].mean()] for name in names])
+        if options['connect_centers']:
+            ax.plot(*centers.T, color=options['connection_color'], lw=options['connection_width'],
+                    solid_capstyle='round', label='Отрезок центров', zorder=6)
+        if options['show_centers']:
+            for i, (center, color) in enumerate(zip(centers, colors)):
+                ax.plot(*center, marker=options['center_marker'], color=color, linestyle='',
+                        markersize=options['center_size'], markeredgecolor='black',
+                        markeredgewidth=.7, label='Центры классов' if i == 0 else None, zorder=7)
+        if options['show_midpoint']:
+            ax.plot(*centers.mean(axis=0), marker='D', color=options['midpoint_color'],
+                    markersize=options['midpoint_size'], markeredgecolor='black',
+                    linestyle='', label='Середина отрезка', zorder=8)
+        if options['show_total_center']:
+            ax.plot(x.mean(), y.mean(), marker='*', color=options['total_center_color'],
+                    markersize=options['total_center_size'], markeredgecolor='black',
+                    markeredgewidth=.5, linestyle='', label='Общий центр', zorder=9)
     if options['level'] is not None:
         level_line = ax.axhline if options['level_axis'] == 'y' else ax.axvline
         level_line(options['level'], color=options['level_color'], alpha=options['level_alpha'],
@@ -178,7 +236,5 @@ def scatter_plot(x, y, *, groups=None, confidence=.95, style=None, ax=None):
             axis.set_major_locator(MultipleLocator(options['major_step']))
         axis.set_minor_locator(AutoMinorLocator(options['minor_divisions']))
     style_axes(ax, options)
-    if options['legend']:
-        ax.legend(loc=options['legend_location'], frameon=False,
-                  prop={'family': options['font_family'], 'size': options['legend_size']})
+    draw_legend(ax, options)
     return fig, ax

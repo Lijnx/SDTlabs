@@ -1,11 +1,14 @@
 """Квадратные ROC-графики со стратифицированным бутстрэпом."""
 
+from collections.abc import Mapping
+
 import matplotlib.pyplot as plt
+import numpy as np
 from matplotlib.ticker import AutoMinorLocator, MultipleLocator
 from numpy.random import SeedSequence
 
-from ._curves import bootstrap_curves, prepare_scores, roc_values
-from ._style import BASE_STYLE, merge_style, sample_colors, style_axes
+from ._curves import bootstrap_curves, point_values, prepare_scores, roc_values
+from ._style import BASE_STYLE, draw_legend, merge_style, sample_colors, style_axes
 
 
 AUROC_STYLE = {
@@ -19,26 +22,33 @@ AUROC_STYLE = {
     'label_size': 11, 'tick_size': 9,
     'legend_size': 9, 'legend': True, 'legend_location': 'lower right',
     'titles': True, 'title': 'ROC-кривые', 'figsize': (6, 6),
+    'show_point': True, 'point_color': 'black', 'point_marker': 'o', 'point_size': 6,
+    'point_label': None, 'show_point_ci': True, 'point_ci_width': 1.5,
 }
 
 
 def auroc_plot(y_true, scores, *, n_bootstrap=500, confidence=.95, seed=0,
-               style=None, ax=None, bootstrap=None):
+               style=None, ax=None, bootstrap=None, threshold=None):
     """Построить ROC с AUROC и поточечными интервалами; вернуть (fig, ax).
 
     Большие оценки соответствуют классу 1. Стратифицированный бутстрэп
     не переобучает модели. Готовые расчеты bootstrap_curves можно передать
     через bootstrap; они имеют приоритет над n_bootstrap.
+    threshold задает порог в единицах scores, число или словарь по моделям.
+    Рабочая точка и ее CI могут быть переданы в готовом bootstrap[name]['point'].
     """
     options = merge_style(AUROC_STYLE, style)
     y, models = prepare_scores(y_true, scores)
     if n_bootstrap < 0 or not 0 < confidence < 1 or options['bootstrap_every'] < 1:
         raise ValueError('invalid bootstrap count, confidence or bootstrap_every')
+    thresholds = {name: threshold.get(name) if isinstance(threshold, Mapping) else threshold for name in models}
+    if any(value is not None and not np.isfinite(value) for value in thresholds.values()):
+        raise ValueError('thresholds must be finite')
     if bootstrap is None and n_bootstrap:
         seed = SeedSequence(seed)
         bootstrap = {name: bootstrap_curves(y, score, n_bootstrap=n_bootstrap,
                                            confidence=confidence, seed=seed, curves=('roc',),
-                                           bootstrap_every=options['bootstrap_every'])
+                                           bootstrap_every=options['bootstrap_every'], threshold=thresholds[name])
                      for name, score in models.items()}
     if ax is None:
         fig, ax = plt.subplots(figsize=options['figsize'], layout='constrained')
@@ -59,6 +69,26 @@ def auroc_plot(y_true, scores, *, n_bootstrap=500, confidence=.95, seed=0,
                         lw=options['bootstrap_width'], alpha=options['bootstrap_alpha'], zorder=1)
         ax.plot(fpr, tpr, color=color, lw=options['line_width'],
                 linestyle=options['line_style'], label=label, zorder=3)
+        point = None if bootstrap is None else bootstrap[name].get('point')
+        cutoff = thresholds[name]
+        if point is not None and cutoff is not None and cutoff != point['threshold']:
+            raise ValueError('threshold does not match the precomputed operating point')
+        if options['show_point'] and (cutoff is not None or point is not None):
+            cutoff = point['threshold'] if cutoff is None else cutoff
+            value = point_values(y, score, cutoff) if point is None else point['value']
+            fpr_point, sensitivity = value
+            label = options['point_label'] or f'Порог score = {cutoff:g}'
+            label = f'{name}: {label}\nSe = {sensitivity:.3f}; Sp = {1 - fpr_point:.3f}'
+            if point is not None and options['show_point_ci']:
+                low, high = point['ci']
+                ax.hlines(sensitivity, low[0], high[0], color=options['point_color'],
+                          lw=options['point_ci_width'], zorder=5)
+                ax.vlines(fpr_point, low[1], high[1], color=options['point_color'],
+                          lw=options['point_ci_width'], zorder=5)
+                label += (f"\nCI{100 * point['confidence']:g}: Se [{low[1]:.3f}; {high[1]:.3f}]"
+                          f'\nSp [{1 - high[0]:.3f}; {1 - low[0]:.3f}]')
+            ax.plot(*value, marker=options['point_marker'], color=options['point_color'],
+                    markersize=options['point_size'], linestyle='', label=label, zorder=6)
     ax.plot([0, 1], [0, 1], color=options['baseline_color'],
             lw=options['baseline_width'], linestyle=options['baseline_style'],
             label='Baseline: AUROC = 0.5', zorder=2)
@@ -70,7 +100,5 @@ def auroc_plot(y_true, scores, *, n_bootstrap=500, confidence=.95, seed=0,
         axis.set_major_locator(MultipleLocator(options['major_step']))
         axis.set_minor_locator(AutoMinorLocator(options['minor_divisions']))
     style_axes(ax, options)
-    if options['legend']:
-        ax.legend(loc=options['legend_location'], frameon=False,
-                  prop={'family': options['font_family'], 'size': options['legend_size']})
+    draw_legend(ax, options)
     return fig, ax

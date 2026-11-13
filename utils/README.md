@@ -1,6 +1,6 @@
 # Общие правила STYLE
 
-`raincloud_plot`, `upset_plot`, `auroc_plot`, `pr_plot` и `scatter_plot` принимают `style=None`. Передавайте только нужные изменения: функция дополняет их значениями из `RAINCLOUD_STYLE`, `UPSET_STYLE`, `AUROC_STYLE`, `PR_STYLE` или `SCATTER_STYLE`. Все словари экспортируются из `utils`. Исходные словари не изменяются, неизвестные ключи вызывают ошибку.
+Все функции графиков принимают `style=None`. Передавайте только нужные изменения: функция дополняет их значениями своего словаря `*_STYLE`. Функции и словари стилей экспортируются из `utils`. Исходные словари не изменяются, неизвестные ключи вызывают ошибку.
 
 ```python
 from utils import raincloud_plot, upset_plot
@@ -17,6 +17,8 @@ fig, axes = upset_plot(features, style=UPSET_STYLE)
 Шрифт по умолчанию — **Arial**. Четыре начертания лежат в `utils/fonts` и регистрируются в Matplotlib при импорте `utils`; тогда же Arial становится стандартным шрифтом для остальных графиков и заголовков в ноутбуках. `font_family` позволяет его переопределить.
 
 Общие поля: `figsize`, `font_family`, `label_size`, `tick_size`, `title_size`, `axis_color`, `axis_width`, `grid`, `grid_alpha`, `title`, `titles`. Шрифты и толщина линий измеряются в пунктах. Сетка применяется к числовым осям, сохраняя фиксированные позиции признаков и целочисленные шкалы UpSet.
+
+Для плотных панно с маленькими однотипными графиками подходит общая легенда (`pair_plot` делает именно так). В крупных панелях используйте внутренние легенды. Scatter и contour собирают обозначения всех слоев текущих осей без повторов. `legend=False` пропускает обновление легенды: при наложении слоев ее достаточно включить в последнем вызове. Положение задается через `legend_location`, например `'best'`, `'upper left'`, `'lower right'`.
 
 ## Автоматические и фиксированные размеры
 
@@ -121,7 +123,7 @@ fig, (intersections, matrix, sets) = upset_plot(counts, style={
 
 # Scatter plot
 
-`scatter_plot(x, y, groups=None, confidence=.95, style=None, ax=None)` принимает парные числовые массивы или Series. Имена Series используются для подписей осей; `groups` задаёт классы наблюдений. По умолчанию отображаются только точки, рамка осей **всегда квадратная**.
+`scatter_plot(x, y, groups=None, confidence=.95, style=None, ax=None, lines=None, highlights=None)` принимает парные числовые массивы или Series. Имена Series используются для подписей осей; `groups` задаёт классы наблюдений. По умолчанию отображаются только точки, рамка осей **всегда квадратная**.
 
 ```python
 from utils import scatter_plot
@@ -149,7 +151,14 @@ fig, ax = scatter_plot(x, y, groups=classes, confidence=.95, style=STYLE)
 | Диапазоны | `xlim`, `ylim`, `share_limits` |
 | Оси | `xlabel`, `ylabel`, `major_step`, `minor_divisions` |
 | Линия уровня | `level`, `level_axis`, `level_color`, `level_alpha`, `level_width`, `level_style`, `level_label` |
-| Легенда | `legend`, `legend_size`, `legend_location` |
+| Легенда | `legend`, `legend_size`, `legend_location`, `legend_labels` |
+| Классы и повторы | `group_labels`, `deduplicate` |
+| Готовые линии | `line_colors`, `line_styles`, `line_width` |
+| Выделенные точки | `highlight_color`, `highlight_marker`, `highlight_size`, `highlight_edge_color`, `highlight_edge_width`, `highlight_annotate`, `highlight_label_size` |
+| Центры | `show_centers`, `center_marker`, `center_size` |
+| Отрезок центров | `connect_centers`, `connection_color`, `connection_width` |
+| Середина отрезка | `show_midpoint`, `midpoint_color`, `midpoint_size` |
+| Общий центр | `show_total_center`, `total_center_color`, `total_center_size` |
 
 `point_size` — площадь в пунктах², `markers` — один маркер (`'o'`, `'s'`, `'^'`, …) или словарь по классам. `colors` поддерживает общий цвет, список и словарь, как в raincloud/AUROC. `alpha` — прозрачность точек. `edge_color='none'` или `edge_width=0` отключает обводку; ширины линий и обводок неотрицательны и измеряются в пунктах.
 
@@ -178,6 +187,94 @@ for subfig, (x_values, y_values) in zip(fig.subfigures(1, 2), datasets):
 
 Возвращает `(fig, ax)`. Передайте готовую ось `ax`, чтобы рисовать внутри SubFigure. `figsize` тогда определяется родителем.
 
+## Дополнительные слои scatter
+
+`lines` - словарь `подпись: (массив X, массив Y)` с уже рассчитанными линиями. Функция не обучает для них модели. Это позволяет показать общую регрессию по обоим классам, тогда как `show_regression` строит OLS отдельно для каждого класса.
+
+`highlights` - словарь `подпись: (x, y)` с выделенными точками. Подписи входят в легенду; `highlight_annotate=True` дополнительно выводит их около точек. `highlight_size` и размеры маркеров центров заданы в пунктах, в отличие от площади `point_size`.
+
+```python
+scatter_plot(x, y, groups=classes,
+             lines={'LinReg': (grid, linear_prediction),
+                    'LogReg': (grid, logistic_probability)},
+             highlights={'Добавлено: A=10': (-10, 0)},
+             style={'line_colors': {'LinReg': '#76523c', 'LogReg': '#3b9c86'},
+                    'deduplicate': True, 'share_limits': False})
+```
+
+`group_labels={0: 'Класс 0', 1: 'Класс 1'}` меняет только подписи. `deduplicate=True` объединяет совпадающие точки внутри класса **только при отрисовке**: регрессии и центры используют все исходные строки.
+
+`legend_labels=None` показывает все обозначенные слои. Список, например `['Центры классов', 'Середина отрезка', 'Общий центр']`, оставляет только эти элементы в указанном порядке. Отсутствующие на графике элементы пропускаются; пустой список убирает легенду, не удаляя сами слои.
+
+`show_centers=True` показывает средние координаты классов. `connect_centers=True` и `show_midpoint=True` требуют ровно два класса. Общий центр (`show_total_center=True`) учитывает размеры классов, середина отрезка - нет. Сплошной отрезок рисуется поверх наблюдений, маркеры центров - поверх отрезка.
+
+# Contour plot
+
+`contour_plot(response, xlim=None, ylim=None, features=(0, 1), fixed=None, threshold=0, levels=None, resolution=160, style=None, ax=None)` показывает скалярную функцию на двумерной сетке. Возвращает `(fig, ax)`, модель не обучает.
+
+- `response` - функция, принимающая матрицу объектов и возвращающая одномерный массив значений; либо готовая тройка двумерных массивов `(xx, yy, z)`.
+- `xlim`, `ylim` задают окно. При наложении на уже построенный scatter можно не указывать: используются текущие пределы осей.
+- `fixed` - полный вектор фиксированных координат многомерного среза; `features` - индексы двух изменяемых координат. Без `fixed` функция получает двумерные строки.
+- `threshold` - выделяемый уровень решающей границы. Он задается явно: обычно `0` для `decision_function` или `.5` для вероятности.
+- `levels` - остальные изолинии. Уровни вне диапазона поверхности не рисуются; если граница отсутствует в окне, ложного обозначения в легенде не будет.
+
+```python
+from utils import scatter_plot, contour_plot
+
+fig, ax = scatter_plot(x, y, groups=classes, style={'legend': False})
+contour_plot(lambda X: model.predict_proba(X)[:, 1], ax=ax,
+             fixed=medians, features=(0, 3), threshold=.5,
+             levels=[.1, .25, .75, .9],
+             style={'fill_mode': 'continuous', 'vmin': 0, 'vmax': 1,
+                    'boundary_label': 'LogReg: p=0.5',
+                    'level_format': lambda p: f'p={p:g}'})
+```
+
+`CONTOUR_STYLE`:
+
+| Элемент | Поля |
+|---|---|
+| Заливка | `fill`, `fill_mode` (`'regions'` или `'continuous'`), `colors`, `cmap`, `fill_alpha`, `fill_levels`, `vmin`, `vmax` |
+| Изолинии | `contour_color`, `contour_width`, `contour_style`, `label_levels`, `level_format`, `level_size` |
+| Граница | `show_boundary`, `boundary_color`, `boundary_width`, `boundary_style`, `boundary_label` |
+| Граница вне окна | `show_missing_boundary`, `missing_boundary_text` |
+| Оси и легенда | `xlabel`, `ylabel`, `legend`, `legend_location`, `legend_size` |
+
+`fill_mode='regions'` окрашивает две области относительно порога, `colors` задает цвета в порядке «ниже порога, не ниже порога». `'continuous'` показывает значения функции. `fill=False` оставляет только линии: так можно наложить границы нескольких моделей. Сетка и изолинии находятся под точками scatter; выделенная граница - над ними.
+
+Для общей шкалы вероятностей у нескольких панелей можно использовать `fig.colorbar(plt.cm.ScalarMappable(norm=plt.Normalize(0, 1), cmap='coolwarm'), ax=axes)`. Значения остальных признаков в срезе задает вызывающий код: проекция наблюдения не обязана попадать в область его класса на фиксированном срезе.
+
+# Pair plot
+
+`pair_plot(data, features=None, rows=None, columns=None, groups=None, resolution=200, style=None, subfig=None)` возвращает `(fig, axes)`, где `axes` - двумерный массив осей. Диагональ содержит плотности классов, остальные панели - scatter. Подписи и числовые шкалы сохраняются на каждой панели.
+
+```python
+from utils import pair_plot
+
+pair_plot(df, features=FEATURES, groups=df['class'],
+          style={'point_size': 6, 'alpha': .4, 'label_size': 9, 'tick_size': 7,
+                 'group_labels': {0: 'Класс 0', 1: 'Класс 1'}})
+# Прямоугольный блок большой матрицы:
+pair_plot(df, rows=FEATURES[:8], columns=FEATURES[8:], groups=df['class'])
+```
+
+Передавайте в `features` только анализируемые признаки, без колонки класса. `rows` и `columns` независимо переопределяют строки и столбцы матрицы. `groups` задается массивом меток в порядке строк `data`.
+
+`PAIR_STYLE` поддерживает настройки scatter, а также `density_alpha`, `density_width`, `legend_columns`. `legend=True` создает **одну общую легенду** в отдельной полосе, `legend=False` отключает ее. `title` относится ко всему панно. Диапазоны scatter-панелей независимы; плотности строятся через Gaussian KDE, для постоянных выборок используется расчет плотности из raincloud. `figsize=None` выбирает размер по числу строк и столбцов; внутри `subfig` размер задает родитель.
+
+# Correlation plot
+
+`correlation_plot(data, features=None, method='pearson', style=None, ax=None)` рассчитывает корреляции через Pandas и возвращает `(fig, ax)`. `method='spearman'` переключает вид корреляции; `features` выбирает признаки. Диапазон цветов всегда `[-1, 1]`.
+
+```python
+from utils import correlation_plot
+
+correlation_plot(df, features=FEATURES, method='spearman',
+                 style={'title': 'Спирман', 'annotation_size': 7})
+```
+
+`CORRELATION_STYLE` содержит `cmap`, `annotate`, `annotation_size`, `value_format`, `label_rotation`, `colorbar`, `colorbar_label` и общие настройки шрифтов. Для панно отключите отдельные шкалы через `colorbar=False`, затем создайте общую: `fig.colorbar(axes[0, 0].images[0], ax=axes)`.
+
 # AUROC
 
 `auroc_plot` строит квадратные ROC-оси, выводит AUROC и его бутстрэп-интервал в легенде и показывает диагональ случайного ранжирования (AUROC = 0.5).
@@ -198,7 +295,7 @@ fig, ax = auroc_plot(
 
 Для одной модели достаточно `auroc_plot(y_test, p_logreg)`. Принимаются одномерные конечные оценки: вероятности положительного класса или `decision_function`, где большие значения соответствуют классу 1. `y_true` должен содержать оба класса 0 и 1. Результат `predict_proba` передаётся как `[:, 1]`. Все прогнозы должны относиться к одним объектам в одинаковом порядке.
 
-- `n_bootstrap=500` задаёт число повторений; `0` оставляет основную кривую и baseline без интервалов, если готовый `bootstrap` не передан. `confidence=.95` задаёт уровень интервалов, `seed` — воспроизводимость.
+- `n_bootstrap=500` задаёт число повторений; `0` отключает расчет интервалов, если готовый `bootstrap` не передан. `confidence=.95` задаёт уровень интервалов, `seed` — воспроизводимость.
 - `show_bootstrap` и `show_band` независимо включают слои. `bootstrap_every=25` показывает повторения 0, 25, 50, … — 20 линий при 500 повторениях. Полоса использует все повторения независимо от прореживания и видимости линий.
 - `line_width`, `line_style` задают основные линии; `bootstrap_width`, `bootstrap_alpha` — повторения; `band_alpha` — прозрачность полосы.
 - `baseline_color`, `baseline_width`, `baseline_style` настраивают диагональ. `major_step`, `minor_divisions` задают деления. `colors`, `legend`, `legend_size`, `legend_location` настраивают группы и легенду.
@@ -206,6 +303,22 @@ fig, ax = auroc_plot(
 Бутстрэп стратифицирован: объекты выбираются с возвращением внутри каждого класса с сохранением его размера. Все модели используют одинаковые индексы повторной выборки. Кривые интерполируются на общую сетку FPR, границы полосы — соответствующие процентили TPR. Это приближённые **поточечные интервалы**, а не одновременная полоса для всей кривой. Они отражают изменчивость тестовой выборки при фиксированных моделях; переобучение не выполняется.
 
 Возвращает `(fig, ax)`. Область осей остаётся квадратной при любом `figsize`.
+
+## Рабочая точка ROC
+
+`threshold=None` по умолчанию не добавляет точку. Число задает порог в единицах переданных scores, словарь - отдельный порог для каждой модели. Для вероятностей используйте `.5`, для `decision_function` - `0`. Автоматической инверсии классов или выбора «лучшего» порога нет.
+
+```python
+auroc_plot(y_test, {'LogReg': probability}, threshold=.5, n_bootstrap=1000)
+# Тот же результат через готовый расчет:
+summary = bootstrap_curves(y_test, score, curves=('roc',), threshold=0, n_bootstrap=1000)
+auroc_plot(y_test, {'LogReg': score}, bootstrap={'LogReg': summary},
+           style={'point_label': 'p=0.5'})
+```
+
+Точка имеет координаты `(FPR, TPR)`. Горизонтальный и вертикальный отрезки - отдельные percentile-CI координат, **не совместная доверительная область**. Легенда содержит Se/Sp и интервалы. Расчет использует те же бутстрэп-выборки, что и ROC. `show_point`, `show_point_ci` независимо управляют видимостью; оформление: `point_color`, `point_marker`, `point_size`, `point_ci_width`, `point_label`.
+
+При `n_bootstrap=0` точка рисуется без интервалов. Готовый `bootstrap` с ключом `point` добавляет точку и без отдельного `threshold`; явно указанный порог должен с ним совпадать. Если готовый расчет не содержит `point`, явно заданный `threshold` показывает только саму точку, без скрытого повторного бутстрэпа.
 
 # PR
 
@@ -223,13 +336,15 @@ fig, ax = pr_plot(y_test, {'LDA': lda_score, 'SVM': svm_score},
 
 ## Общий расчет ROC и PR
 
-Обе функции используют `bootstrap_curves(y_true, score, n_bootstrap=500, confidence=.95, seed=0, bootstrap_every=10, copies=None, curves=('roc', 'pr'))`. Он рассчитывает результаты для одной модели: обе кривые на одних бутстрэп-выборках или только выбранную через `curves=('roc',)` / `curves=('pr',)`. При самостоятельном расчете `auroc_plot` и `pr_plot` запрашивают только свой тип кривой.
+Обе функции используют `bootstrap_curves(y_true, score, n_bootstrap=500, confidence=.95, seed=0, bootstrap_every=10, copies=None, curves=('roc', 'pr'), threshold=None)`. Он рассчитывает результаты для одной модели: обе кривые на одних бутстрэп-выборках или только выбранную через `curves=('roc',)` / `curves=('pr',)`. При самостоятельном расчете `auroc_plot` и `pr_plot` запрашивают только свой тип кривой.
 
 Результат содержит общую сетку `grid` и словари `roc` / `pr` для выбранных кривых:
 - `value` — AUROC / AP;
 - `ci` — нижняя и верхняя границы percentile-интервала метрики;
 - `band` — нижняя и верхняя поточечные границы на сетке;
 - `lines` — бутстрэп-кривые на той же сетке, прореженные через `bootstrap_every`.
+
+При заданном `threshold` добавляется `point`: `threshold`, `confidence`, `value` (FPR, TPR) и `ci` (нижняя и верхняя границы этих двух координат). Наличие `point` не меняет выборки и результаты ROC/PR.
 
 Все повторения участвуют в расчете интервалов независимо от прореживания. `copies` задает число копий каждого исходного объекта: бутстрэп переносит их вместе. Число повторений должно быть положительным. Для сравнения моделей в отдельных вызовах `bootstrap_curves` используйте одинаковые `y_true`, фиксированный `seed` и `copies`: тогда выборки будут парными.
 

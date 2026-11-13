@@ -80,3 +80,19 @@ def style_axes(ax, options, *, grid_axis='both', title=True):
     if title and (options['title'] is not None or not options['titles']):
         ax.set_title(options['title'] if options['titles'] else '',
                      fontsize=options['title_size'], fontfamily=options['font_family'])
+
+
+def draw_legend(ax, options):
+    """Обновить легенду всех слоев, исключив повторяющиеся подписи."""
+    if options['legend']:
+        handles, labels = ax.get_legend_handles_labels()
+        entries = dict(zip(labels, handles))
+        selected = options.get('legend_labels')
+        if selected is not None:
+            entries = {label: entries[label] for label in selected if label in entries}
+        if entries:
+            ax.legend(entries.values(), entries.keys(), loc=options['legend_location'],
+                      frameon=False, ncol=options.get('legend_columns', 1),
+                      prop={'family': options['font_family'], 'size': options['legend_size']})
+        elif ax.get_legend() is not None:
+            ax.get_legend().remove()
