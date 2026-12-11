@@ -9,6 +9,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.colors import to_rgba
 from sklearn.metrics import confusion_matrix, roc_auc_score
 
 from utils import (SCATTER_STYLE, auroc_plot, bootstrap_curves, contour_plot,
@@ -157,10 +158,17 @@ class PlottingTests(unittest.TestCase):
         y = [0, 0, 1, 1]
         score = np.array([-1, .2, -.3, 1])
         _, ax = auroc_plot(y, {'Score': score, 'Вероятность': (score + 1) / 2},
-                           threshold={'Score': 0, 'Вероятность': .5}, n_bootstrap=20)
+                           threshold={'Score': 0, 'Вероятность': .5}, n_bootstrap=20,
+                           style={'colors': {'Score': 'blue', 'Вероятность': 'red'},
+                                  'point_color': {'Score': 'blue'},
+                                  'point_marker': {'Вероятность': 's'}})
         points = [line for line in ax.lines if 'Se =' in line.get_label()]
+        curves = [line for line in ax.lines if 'AUROC' in line.get_label()][:2]
         self.assertEqual(len(points), 2)
         np.testing.assert_array_equal(points[0].get_xydata(), points[1].get_xydata())
+        self.assertEqual([to_rgba(line.get_color()) for line in points],
+                         [to_rgba(line.get_color()) for line in curves])
+        self.assertEqual([line.get_marker() for line in points], ['o', 's'])
 
 
 if __name__ == '__main__':

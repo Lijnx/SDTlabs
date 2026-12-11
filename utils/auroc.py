@@ -36,6 +36,7 @@ def auroc_plot(y_true, scores, *, n_bootstrap=500, confidence=.95, seed=0,
     через bootstrap; они имеют приоритет над n_bootstrap.
     threshold задает порог в единицах scores, число или словарь по моделям.
     Рабочая точка и ее CI могут быть переданы в готовом bootstrap[name]['point'].
+    point_color и point_marker принимают также словари по моделям.
     """
     options = merge_style(AUROC_STYLE, style)
     y, models = prepare_scores(y_true, scores)
@@ -79,15 +80,21 @@ def auroc_plot(y_true, scores, *, n_bootstrap=500, confidence=.95, seed=0,
             fpr_point, sensitivity = value
             label = options['point_label'] or f'Порог score = {cutoff:g}'
             label = f'{name}: {label}\nSe = {sensitivity:.3f}; Sp = {1 - fpr_point:.3f}'
+            point_color = options['point_color']
+            point_marker = options['point_marker']
+            if isinstance(point_color, Mapping):
+                point_color = point_color.get(name, color)
+            if isinstance(point_marker, Mapping):
+                point_marker = point_marker.get(name, AUROC_STYLE['point_marker'])
             if point is not None and options['show_point_ci']:
                 low, high = point['ci']
-                ax.hlines(sensitivity, low[0], high[0], color=options['point_color'],
+                ax.hlines(sensitivity, low[0], high[0], color=point_color,
                           lw=options['point_ci_width'], zorder=5)
-                ax.vlines(fpr_point, low[1], high[1], color=options['point_color'],
+                ax.vlines(fpr_point, low[1], high[1], color=point_color,
                           lw=options['point_ci_width'], zorder=5)
                 label += (f"\nCI{100 * point['confidence']:g}: Se [{low[1]:.3f}; {high[1]:.3f}]"
                           f'\nSp [{1 - high[0]:.3f}; {1 - low[0]:.3f}]')
-            ax.plot(*value, marker=options['point_marker'], color=options['point_color'],
+            ax.plot(*value, marker=point_marker, color=point_color,
                     markersize=options['point_size'], linestyle='', label=label, zorder=6)
     ax.plot([0, 1], [0, 1], color=options['baseline_color'],
             lw=options['baseline_width'], linestyle=options['baseline_style'],
